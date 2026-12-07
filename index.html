@@ -313,7 +313,7 @@ function processarExtras(wb){
       vencida: prev && prev < hoje, hist: regs.slice().reverse()};
   }).filter(p => !PECA_FIM.includes(norm(p.situacao)))
     .sort((a,b)=> (PECA_ORDEM.indexOf(a.situacao)+99)%99 - (PECA_ORDEM.indexOf(b.situacao)+99)%99 || a.destino.localeCompare(b.destino) || a.item.localeCompare(b.item));
-  agendamentos = ultimoPorChave(lerAba(wb,"Agendamentos"), r => (r[2]||r[1]) ? norm(r[2]||r[1])+"|"+norm(r[4]) : null).map(regs=>{
+  agendamentos = ultimoPorChave(lerAba(wb,"Agendamentos"), r => (r[2]||r[1]) ? norm(r[2]||r[1]) : null).map(regs=>{
     const u = regs[regs.length-1], ent = serialParaData(u[5]), prev = serialParaData(u[6]);
     let alerta = null;
     if (ent && (temHora(ent) ? ent < agora : ent < hoje)) alerta = ["crit","⚠ Entrada não confirmada"];
