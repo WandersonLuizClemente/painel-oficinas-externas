@@ -183,6 +183,12 @@ function serialParaData(v){
 const temHora = d => d && (d.getHours()!==0 || d.getMinutes()!==0);
 const pad = n => String(n).padStart(2,"0");
 const fmtData = d => d ? `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()}` + (temHora(d)?` ${pad(d.getHours())}h${d.getMinutes()?pad(d.getMinutes()):""}`:"") : "não informado";
+/* placas informadas no padrão Mercosul e cadastradas no formato antigo: exibe as duas */
+const PLACA_MERCOSUL = {"PPV6433":"PPV6E33", "PPX7409":"PPX7E09"};
+function placaExib(p){
+  p = String(p||"").toUpperCase().trim();
+  return PLACA_MERCOSUL[p] ? PLACA_MERCOSUL[p]+" ("+p+")" : p;
+}
 const inicioDia = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const diasEntre = (a,b) => Math.round((inicioDia(b)-inicioDia(a))/864e5);
 
@@ -220,7 +226,7 @@ function processar(wb){
     const u = regs[regs.length-1];               // último registro na ordem das linhas (igual à planilha)
     if (u.status.toLowerCase()==="liberado"){ liberados++; return; }
     if (u.status.toLowerCase().startsWith("encerrado")){        // retirado do acompanhamento sem liberação
-      encerrados.push({placa:u.placa||chave, tipo: tipoPorPlaca[u.placa] || u.prefixo || "", oficina:txt(u.oficina),
+      encerrados.push({placa:placaExib(u.placa||chave), tipo: tipoPorPlaca[u.placa] || u.prefixo || "", oficina:txt(u.oficina),
         servico:txt(u.servico), data:u.data, obs:txt(u.descricao)});
       return;
     }
@@ -237,7 +243,7 @@ function processar(wb){
     const entrada = regs.slice(ini).find(x=>x.data)?.data || null;
     const diasSemAtualizar = u.data ? diasEntre(u.data, agora) : null;
     lista.push({
-      chave, placa:u.placa||chave, tipo: tipoPorPlaca[u.placa] || u.prefixo || "", oficina:txt(u.oficina),
+      chave, placa:placaExib(u.placa||chave), tipo: tipoPorPlaca[u.placa] || u.prefixo || "", oficina:txt(u.oficina),
       status:u.status, servico:txt(u.servico), descricao:txt(u.descricao), acao:txt(u.acao),
       prevData, prevTexto, situacaoPrev, ultima:u.data, entrada,
       diasAcomp: entrada ? diasEntre(entrada, agora) : null, diasSemAtualizar,
@@ -254,7 +260,7 @@ function processar(wb){
       if (x.status.toLowerCase()!=="liberado") return;
       const passagem = regs.slice(ini, i+1), entrada = passagem.find(y=>y.data)?.data || null;
       const servico = [...passagem].reverse().map(y=>y.servico).find(y=>y && txt(y)!=="não informado");
-      libs.push({placa:x.placa||chave, tipo: tipoPorPlaca[x.placa] || x.prefixo || "", oficina:txt(x.oficina),
+      libs.push({placa:placaExib(x.placa||chave), tipo: tipoPorPlaca[x.placa] || x.prefixo || "", oficina:txt(x.oficina),
         servico:txt(servico), data:x.data, entrada, dias: (passagem.length>1 && entrada && x.data) ? diasEntre(entrada, x.data) : null, soLib: passagem.length===1,
         obs:txt(x.descricao)});
       ini = i+1;
@@ -318,7 +324,7 @@ function processarExtras(wb){
     let alerta = null;
     if (ent && (temHora(ent) ? ent < agora : ent < hoje)) alerta = ["crit","⚠ Entrada não confirmada"];
     else if (ent && inicioDia(ent).getTime()===hoje.getTime()) alerta = ["warn","⏱ Entrada hoje"];
-    return {prefixo:u[1], placa:String(u[2]||"").toUpperCase(), oficina:txt(u[3]), servico:txt(u[4]), ent, prev,
+    return {prefixo:u[1], placa:placaExib(u[2]), oficina:txt(u[3]), servico:txt(u[4]), ent, prev,
       situacao:txt(u[7]), obs:u[8], data:serialParaData(u[0]), alerta};
   }).filter(a => !["entrada confirmada","cancelado"].includes(norm(a.situacao)))
     .sort((a,b)=> (a.ent||Infinity)-(b.ent||Infinity));
