@@ -192,6 +192,7 @@ function placaExib(p){
 const inicioDia = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const diasEntre = (a,b) => Math.round((inicioDia(b)-inicioDia(a))/864e5);
 
+const TIPO_PLACA = {};
 function processar(wb){
   const ws = wb.Sheets[ABA];
   if (!ws) throw new Error(`Aba "${ABA}" não encontrada na planilha.`);
@@ -199,10 +200,17 @@ function processar(wb){
   const h = linhas.findIndex(r => r && String(r[0]||"").trim().toLowerCase().startsWith("data e hora"));
   if (h<0) throw new Error("Cabeçalho do histórico não encontrado.");
 
-  const tipoPorPlaca = {};
+  const tipoPorPlaca = TIPO_PLACA; Object.keys(TIPO_PLACA).forEach(k=>delete TIPO_PLACA[k]);
   const cad = wb.Sheets["Cadastro_Veiculos"];
   if (cad) XLSX.utils.sheet_to_json(cad,{header:1,raw:true,defval:null}).forEach(r=>{
     if (r && r[1]) tipoPorPlaca[String(r[1]).trim().toUpperCase()] = r[0];
+  });
+  // Classificação 2027 (aba Frota_2027) tem prioridade sobre o cadastro antigo
+  const f27 = wb.Sheets["Frota_2027"];
+  if (f27) XLSX.utils.sheet_to_json(f27,{header:1,raw:true,defval:null}).slice(4).forEach(r=>{
+    if (!r || !r[1] || !r[3]) return;
+    const rot = r[4] ? `${String(r[3]).trim()} · ${String(r[4]).trim()}` : String(r[3]).trim();
+    [r[1], r[2]].forEach(p => { if (p) tipoPorPlaca[String(p).replace(/\s+/g,"").toUpperCase()] = rot; });
   });
 
   const grupos = new Map(); let ultimaAtualizacao = null, nRegistros = 0;
@@ -324,7 +332,7 @@ function processarExtras(wb){
     let alerta = null;
     if (ent && (temHora(ent) ? ent < agora : ent < hoje)) alerta = ["crit","⚠ Entrada não confirmada"];
     else if (ent && inicioDia(ent).getTime()===hoje.getTime()) alerta = ["warn","⏱ Entrada hoje"];
-    return {prefixo:u[1], placa:placaExib(u[2]), oficina:txt(u[3]), servico:txt(u[4]), ent, prev,
+    return {prefixo: TIPO_PLACA[String(u[2]||"").replace(/\s+/g,"").toUpperCase()] || u[1], placa:placaExib(u[2]), oficina:txt(u[3]), servico:txt(u[4]), ent, prev,
       situacao:txt(u[7]), obs:u[8], data:serialParaData(u[0]), alerta};
   }).filter(a => !["entrada confirmada","cancelado"].includes(norm(a.situacao)))
     .sort((a,b)=> (a.ent||Infinity)-(b.ent||Infinity));
