@@ -95,6 +95,17 @@ th{background:var(--surface-2);font-weight:600;color:var(--text-2);position:stic
 #tip{position:fixed;pointer-events:none;background:var(--text);color:var(--surface);font-size:12px;padding:6px 9px;border-radius:6px;opacity:0;transition:opacity .1s;z-index:20;max-width:260px}
 footer{color:var(--muted);font-size:11.5px;margin-top:22px}
 .drop{border:2px dashed var(--border);border-radius:10px;padding:26px;text-align:center;color:var(--text-2);background:var(--surface)}
+.tabs{display:inline-flex;border:1px solid var(--border);border-radius:9px;overflow:hidden;background:var(--surface-2)}
+.tabs button{border:0;border-radius:0;background:transparent;padding:6px 12px}
+.tabs button[aria-selected="true"]{background:var(--surface);font-weight:650;box-shadow:inset 0 -2px 0 var(--s1)}
+.sin-card{border-left-color:var(--critical)}
+.sin-card.done{border-left-color:var(--good)}
+.fotos{display:flex;flex-wrap:wrap;gap:6px}
+.fotos a{display:block;width:84px;height:84px;border-radius:8px;overflow:hidden;border:1px solid var(--border);background:var(--surface-2)}
+.fotos img{width:100%;height:100%;object-fit:cover;display:block}
+.money{font-variant-numeric:tabular-nums}
+#lb{position:fixed;inset:0;background:rgba(0,0,0,.82);display:none;align-items:center;justify-content:center;z-index:30;cursor:zoom-out}
+#lb img{max-width:94vw;max-height:90vh;border-radius:8px}
 @media print{header{position:static}.filters,.hdr-actions,details{display:none}.card{break-inside:avoid}}
 </style>
 </head>
@@ -108,6 +119,10 @@ footer{color:var(--muted);font-size:11.5px;margin-top:22px}
     </div>
   </div>
   <div class="hdr-actions">
+    <div class="tabs" role="tablist" aria-label="Visão">
+      <button id="tabManut" type="button" role="tab" aria-selected="true">Manutenções</button>
+      <button id="tabSin" type="button" role="tab" aria-selected="false">Reparos em Sinistros</button>
+    </div>
     <button id="btnView" type="button">Ver em tabela</button>
     <button id="btnReload" type="button" title="Recarregar a planilha do repositório">Atualizar</button>
     <label class="btn" title="Abrir uma planilha do seu computador">Abrir planilha…<input id="file" type="file" accept=".xlsx" hidden></label>
@@ -115,6 +130,21 @@ footer{color:var(--muted);font-size:11.5px;margin-top:22px}
 </header>
 <main>
   <div id="msg"></div>
+  <div id="viewSin" hidden>
+    <section class="kpis" id="sinKpis"></section>
+    <h2 style="font-size:15px;margin:4px 0 10px">Reparos em sinistros em aberto</h2>
+    <div class="filters">
+      <input id="qSin" type="search" placeholder="Buscar placa, oficina, funcionário, descrição…">
+      <select id="fSinStatus"><option value="">Todos os status</option></select>
+      <span class="count" id="sinCount"></span>
+    </div>
+    <section id="sinList"></section>
+    <section class="panel" style="margin-top:18px">
+      <h2 style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">Sinistros concluídos / cancelados <small style="color:var(--text-2);font-weight:400;font-size:12px" id="sinDoneN"></small></h2>
+      <div id="sinDone"></div>
+    </section>
+  </div>
+  <div id="viewManut">
   <section class="kpis" id="kpis"></section>
   <section class="charts">
     <div class="panel"><h2>Pendências por status</h2><div class="bars" id="chStatus"></div></div>
@@ -145,9 +175,11 @@ footer{color:var(--muted);font-size:11.5px;margin-top:22px}
     <h2 style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">Retirados do acompanhamento sem liberação <small style="color:var(--text-2);font-weight:400;font-size:12px" id="encN"></small></h2>
     <div id="encerrados"></div>
   </section>
+  </div>
   <footer id="foot"></footer>
 </main>
 <div id="tip" role="tooltip"></div>
+<div id="lb" role="dialog" aria-label="Foto ampliada"><img alt=""></div>
 
 <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
 <script>if(!window.XLSX){document.write('<script src="vendor/xlsx.full.min.js"><\/script>')}</script>
@@ -166,6 +198,7 @@ const STATUS_ORDEM = ["Atrasado","Aguardando autorização","Aguardando orçamen
 const corStatus = s => STATUS_COR[(s||"").toLowerCase()] || "var(--neutral)";
 
 let pecas = [], agendamentos = [], encerradosLista = [], liberadosLista = [], filtroLib = {q:"",dia:""};
+let sinistros = [], filtroSin = {q:"",status:""}, vista = "manut";
 let veiculos = [], filtro = {q:"",status:"",oficina:"",alerta:""}, modoTabela=false, fonteDados="";
 
 const $ = id => document.getElementById(id);
@@ -469,6 +502,96 @@ function tabela(lista){
     <td>${esc(v.acao)}</td><td>${fmtData(v.ultima)}</td></tr>`).join("")}</tbody></table></div>`;
 }
 
+/* ===== Reparos em Sinistros (aba "Sinistros") ===== */
+const SIN_FIM = ["concluido","cancelado"];
+const SIN_COR = {"ainda nao realizado":"var(--critical)","aguardando autorizacao":"var(--s4)","em reparo":"var(--s1)","concluido":"var(--good)","cancelado":"var(--neutral)"};
+const corSin = s => SIN_COR[norm(s)] || "var(--neutral)";
+const brl = v => typeof v==="number" ? "R$ "+v.toLocaleString("pt-BR",{minimumFractionDigits:2,maximumFractionDigits:2}) : txt(v);
+function processarSinistros(wb){
+  const ws = wb.Sheets["Sinistros"]; sinistros = [];
+  if (!ws) return;
+  const linhas = XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:null});
+  const h = linhas.findIndex(r => r && norm(r[0]).startsWith("data"));
+  const grupos = new Map();
+  linhas.slice(h+1).forEach(r=>{
+    if (!r || !(r[1]||r[2])) return;
+    const k = norm(r[1]||r[2]);
+    if (!grupos.has(k)) grupos.set(k,[]);
+    grupos.get(k).push(r);
+  });
+  const campos = ["data","id","placa","tecnica","funcionario","funcao","encarregado","descricao","endereco","cep","oficina","orcNum","valor","status","fotos","obs","origem"];
+  grupos.forEach(regs=>{
+    const s = {hist:[]};
+    regs.forEach(r=>{
+      campos.forEach((c,i)=>{ if (r[i]!==null && String(r[i]).trim()!=="") s[c]=r[i]; });
+      s.hist.push({data:serialParaData(r[0]), status:r[13], obs:r[15]});
+    });
+    s.abertura = serialParaData(regs[0][0]); s.ultima = serialParaData(regs[regs.length-1][0]);
+    s.placaExib = placaExib(s.placa); s.tipo = TIPO_PLACA[String(s.placa||"").replace(/\s+/g,"").toUpperCase()] || "";
+    s.fotosLista = String(s.fotos||"").split(/[;\n]/).map(x=>x.trim()).filter(Boolean);
+    s.fechado = SIN_FIM.includes(norm(s.status));
+    sinistros.push(s);
+  });
+  sinistros.sort((a,b)=>(b.ultima||0)-(a.ultima||0));
+}
+function sinCard(s){
+  const fotos = s.fotosLista.length ? `<div class="fotos">${s.fotosLista.map(f=>`<a href="${esc(f)}" data-foto="${esc(f)}" target="_blank" rel="noopener"><img src="${esc(f)}" alt="Foto do sinistro ${esc(s.placaExib)}" loading="lazy"></a>`).join("")}</div>` : `<div class="obs" style="color:var(--muted);font-size:12px">Sem fotos anexadas</div>`;
+  return `<article class="card sin-card ${s.fechado?"done":""}" style="border-left-color:${corSin(s.status)}">
+    <div class="top">
+      <div><div class="placa">${esc(s.placaExib)}</div><div class="tipo">${esc(s.tipo)}${s.id?` · ${esc(s.id)}`:""}</div></div>
+      <span class="badge"><span class="dot" style="background:${corSin(s.status)}"></span>${esc(txt(s.status))}</span>
+    </div>
+    <div class="desc">${esc(txt(s.descricao))}</div>
+    <dl class="kv">
+      <dt>Oficina</dt><dd><strong>${esc(txt(s.oficina))}</strong></dd>
+      <dt>Orçamento</dt><dd class="money">${s.orcNum?`nº ${esc(s.orcNum)} · `:""}<strong>${esc(brl(s.valor))}</strong></dd>
+      <dt>Funcionário</dt><dd>${esc(txt(s.funcionario))}${s.funcao?` <span class="tipo">(${esc(s.funcao)})</span>`:""}</dd>
+      <dt>Encarregado</dt><dd>${esc(txt(s.encarregado))}</dd>
+      <dt>Téc. de Segurança</dt><dd>${esc(txt(s.tecnica))}</dd>
+      <dt>Local do acidente</dt><dd>${esc(txt(s.endereco))}${s.cep?`<div class="tipo">CEP ${esc(s.cep)}</div>`:""}</dd>
+      <dt>Registrado em</dt><dd>${fmtData(s.abertura)}${s.ultima&&s.ultima-s.abertura>0?` · atualizado ${fmtData(s.ultima)}`:""}</dd>
+    </dl>
+    ${s.obs?`<div class="obs" style="font-size:12.5px;color:var(--text-2)">${esc(s.obs)}</div>`:""}
+    ${fotos}
+    ${s.hist.length>1?`<details><summary>Histórico (${s.hist.length} registros)</summary><ul class="hist">${s.hist.map(h=>`<li><div class="when">${fmtData(h.data)} · ${esc(txt(h.status))}</div>${esc(h.obs||"")}</li>`).join("")}</ul></details>`:""}
+  </article>`;
+}
+function renderSinistros(){
+  const abertos = sinistros.filter(s=>!s.fechado), fechados = sinistros.filter(s=>s.fechado);
+  const soma = l => l.reduce((t,s)=>t+(typeof s.valor==="number"?s.valor:0),0);
+  const naoRealiz = abertos.filter(s=>norm(s.status)==="ainda nao realizado").length;
+  $("sinKpis").innerHTML = [
+    ["Sinistros em aberto", abertos.length, "reparo não concluído", "var(--critical)"],
+    ["Reparo ainda não realizado", naoRealiz, "aguardando início", "var(--s4)"],
+    ["Valor orçado em aberto", brl(soma(abertos)), "soma dos orçamentos", "var(--text-2)"],
+    ["Concluídos", fechados.filter(s=>norm(s.status)==="concluido").length, brl(soma(fechados.filter(s=>norm(s.status)==="concluido")))+" em reparos", "var(--good)"]
+  ].map(([lab,val,hint,cor])=>`<div class="kpi" style="cursor:default"><div class="lab"><span class="dot" style="background:${cor}"></span>${lab}</div><div class="val" style="${String(val).length>8?"font-size:22px":""}">${esc(val)}</div><div class="hint">${esc(hint)}</div></div>`).join("");
+  const sts=[...new Set(abertos.map(s=>txt(s.status)))];
+  $("fSinStatus").innerHTML='<option value="">Todos os status</option>'+sts.map(x=>`<option>${esc(x)}</option>`).join("");
+  $("fSinStatus").value = sts.includes(filtroSin.status)?filtroSin.status:"";
+  const l = abertos.filter(s=>{
+    if (filtroSin.status && txt(s.status)!==filtroSin.status) return false;
+    if (filtroSin.q && !norm([s.placa,s.placaExib,s.oficina,s.funcionario,s.descricao,s.encarregado,s.id].join(" ")).includes(norm(filtroSin.q))) return false;
+    return true;
+  });
+  $("sinCount").textContent = `${l.length} de ${abertos.length} em aberto`;
+  $("sinList").innerHTML = !sinistros.length ? `<div class="empty panel">Nenhum sinistro registrado ainda (aba "Sinistros" da planilha).</div>`
+    : !l.length ? `<div class="empty panel">Nenhum sinistro em aberto com esses filtros.</div>` : `<div class="grid">${l.map(sinCard).join("")}</div>`;
+  $("sinDoneN").textContent = `${fechados.length} registro${fechados.length===1?"":"s"}`;
+  $("sinDone").innerHTML = !fechados.length ? `<div class="empty">Nenhum sinistro concluído ainda.</div>` : `<div style="overflow:auto"><table class="mini"><thead><tr><th>Placa</th><th>Descrição</th><th>Oficina</th><th>Orçamento</th><th>Status</th><th>Atualizado</th></tr></thead><tbody>${fechados.map(s=>`<tr>
+    <td><strong>${esc(s.placaExib)}</strong></td><td>${esc(txt(s.descricao))}</td><td>${esc(txt(s.oficina))}</td>
+    <td class="money">${esc(brl(s.valor))}</td><td><span class="badge"><span class="dot" style="background:${corSin(s.status)}"></span>${esc(txt(s.status))}</span></td><td>${fmtData(s.ultima)}</td></tr>`).join("")}</tbody></table></div>`;
+  $("sinList").querySelectorAll("a[data-foto]").forEach(a=>a.onclick=e=>{e.preventDefault(); const lb=$("lb"); lb.querySelector("img").src=a.dataset.foto; lb.style.display="flex";});
+}
+function mudarVista(v){
+  vista = v;
+  $("viewManut").hidden = v!=="manut"; $("viewSin").hidden = v!=="sin";
+  $("tabManut").setAttribute("aria-selected", v==="manut"); $("tabSin").setAttribute("aria-selected", v==="sin");
+  $("btnView").hidden = v!=="manut";
+  document.querySelector("header h1").textContent = v==="sin" ? "Reparos em Sinistros" : "Pendências – Oficinas Externas";
+  try{ history.replaceState(null,"", v==="sin" ? "#sinistros" : location.pathname+location.search); }catch(e){}
+}
+
 function render(){
   renderKpis(); renderCharts(); renderExtras(); renderLiberados(); renderEncerrados();
   const lista = veiculos.filter(passaFiltro);
@@ -492,6 +615,7 @@ function aplicar(buf, origem){
   const wb = XLSX.read(buf,{type:"array"});
   const r = processar(wb);
   processarExtras(wb);
+  processarSinistros(wb);
   veiculos = r.lista; fonteDados = origem; liberadosLista = r.libs; encerradosLista = r.encerrados;
   const dias=[...new Set(liberadosLista.map(l=>l.data?fmtData(inicioDia(l.data)):"não informado"))];
   $("fLibDia").innerHTML='<option value="">Todas as datas</option>'+dias.map(d=>`<option>${esc(d)}</option>`).join("");
@@ -500,7 +624,7 @@ function aplicar(buf, origem){
   $("sub").textContent = `Última atualização registrada: ${fmtData(r.ultimaAtualizacao)} · ${veiculos.length} pendente${veiculos.length===1?"":"s"} · ${r.liberados} liberado${r.liberados===1?"":"s"} (fora do painel)`;
   $("foot").textContent = `Fonte: ${origem} · ${r.nRegistros} registros no histórico · Status pelo último registro de cada placa. Previsão não é liberação: veículo só sai do painel com registro "Liberado" ou "Encerrado" (retirado sem liberação). Peças saem quando Recebida/Instalada/Cancelada; agendamentos, quando a entrada é confirmada ou cancelada. Painel gerado em ${fmtData(new Date())}.`;
   $("msg").innerHTML="";
-  preencherSelects(); render();
+  preencherSelects(); render(); renderSinistros();
 }
 
 function erro(m){
@@ -545,6 +669,12 @@ $("btnView").onclick=()=>{modoTabela=!modoTabela; $("btnView").textContent=modoT
 $("file").onchange=e=>{ if(e.target.files[0]) lerArquivo(e.target.files[0]); };
 document.addEventListener("dragover",e=>e.preventDefault());
 document.addEventListener("drop",e=>{e.preventDefault(); const f=e.dataTransfer.files[0]; if(f) lerArquivo(f);});
+$("tabManut").onclick=()=>mudarVista("manut");
+$("tabSin").onclick=()=>mudarVista("sin");
+$("qSin").oninput=e=>{filtroSin.q=e.target.value.trim(); renderSinistros();};
+$("fSinStatus").onchange=e=>{filtroSin.status=e.target.value; renderSinistros();};
+$("lb").onclick=()=>{$("lb").style.display="none";};
+if (location.hash==="#sinistros") mudarVista("sin");
 carregarRepo();
 </script>
 </body>
