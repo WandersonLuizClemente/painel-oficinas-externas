@@ -330,7 +330,9 @@ function processarExtras(wb){
   agendamentos = ultimoPorChave(lerAba(wb,"Agendamentos"), r => (r[2]||r[1]) ? norm(r[2]||r[1]) : null).map(regs=>{
     const u = regs[regs.length-1], ent = serialParaData(u[5]), prev = serialParaData(u[6]);
     let alerta = null;
-    if (ent && (temHora(ent) ? ent < agora : ent < hoje)) alerta = ["crit","⚠ Entrada não confirmada"];
+    const emTransito = norm(u[7]||"").startsWith("em tr");
+    if (emTransito) alerta = (prev && (temHora(prev) ? prev < agora : prev < hoje)) ? ["crit","⚠ Chegada não confirmada"] : ["info","🚚 Em trânsito"];
+    else if (ent && (temHora(ent) ? ent < agora : ent < hoje)) alerta = ["crit","⚠ Entrada não confirmada"];
     else if (ent && inicioDia(ent).getTime()===hoje.getTime()) alerta = ["warn","⏱ Entrada hoje"];
     return {prefixo: TIPO_PLACA[String(u[2]||"").replace(/\s+/g,"").toUpperCase()] || u[1], placa:placaExib(u[2]), oficina:txt(u[3]), servico:txt(u[4]), ent, prev,
       situacao:txt(u[7]), obs:u[8], data:serialParaData(u[0]), alerta};
